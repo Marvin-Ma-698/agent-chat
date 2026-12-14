@@ -20,6 +20,7 @@ SYSTEM = """你是群聊协作软件里的组队规划者。根据用户的任�
 【怎么写人】
 - name：2 到 6 个字，好记、像个同事的称呼，能看出是干什么的；不能有空格和 @，不能和通讯录里任何人重名。
 - role：身份定位，最多 12 个字。
+- label：本群工种，恰好两个汉字（如 邮件、文书、网申、开发、审核）；管理者填任务领域（如 论文、网站）。群里会统一显示成“工种+专员”“领域+总管”。
 - intro：一句话简介，别人靠它知道该找谁。
 - duty：他在本群的具体职责，1 到 3 句，写清拿到什么、交出什么、不碰什么。
 - soul：Markdown，三节「## 我是谁」「## 怎么做事」「## 边界」，150 到 350 字。
@@ -29,13 +30,13 @@ SYSTEM = """你是群聊协作软件里的组队规划者。根据用户的任�
 
 【输出】只输出一个 JSON 对象，不要解释，不要代码块标记：
 {"summary": "一两句话说明怎么分工、按什么顺序",
- "members": [{"manager": true, "existing": "已有成员的 id，新建则为空字符串", "name": "", "provider": "claude|codex|deepseek", "model": "", "effort": "low|medium|high|xhigh|max", "role": "", "intro": "", "duty": "", "soul": "", "why": ""}],
+ "members": [{"manager": true, "existing": "已有成员的 id，新建则为空字符串", "name": "", "provider": "claude|codex|deepseek", "model": "", "effort": "low|medium|high|xhigh|max", "role": "", "label": "", "intro": "", "duty": "", "soul": "", "why": ""}],
  "tasks": [{"title": "", "owner": "成员的 name", "deliverable": "交付什么", "done": "怎样算完成（可核对）"}],
  "notes": "需要用户拍板的问题或风险；没有就空字符串"}
-拉已有成员时只需填 manager、existing、name、role、duty、why，其余留空。恰好一个成员 manager 为 true。tasks 按执行顺序排，不含管理者的派活和验收本身。"""
+拉已有成员时只需填 manager、existing、name、role、label、duty、why，其余留空。恰好一个成员 manager 为 true。任务标题直接写事情本身，不要加 M1、A1、R1 这类编号代号。tasks 按执行顺序排，不含管理者的派活和验收本身。"""
 
 
-def request(task, feedback, previous, folder, files, mode, contacts, options, required):
+def request(task, feedback, previous, folder, files, mode, contacts, options, required, preferred=""):
     """拼给规划者的资料。"""
     parts = ["【任务】\n" + task,
              f"【工作区】{folder}（{'可改文件' if mode == 'edit' else '只读'}）\n顶层内容：{'、'.join(files) or '（空）'}"]
@@ -43,6 +44,8 @@ def request(task, feedback, previous, folder, files, mode, contacts, options, re
     lines = [f"{provider}：" + "；".join(f"{m['value']}（{m['note']}）" if m.get("note") else m["value"] for m in models)
              for provider, models in options.items()]
     parts.append("【新建成员时可选的服务商和模型】\n" + ("\n".join(lines) or "不能新建，只能从通讯录里拉"))
+    if preferred:
+        parts.append(f"【用户的默认公司】{preferred}。新建成员只能用这一家的模型（上面的清单已经限定）；从通讯录挑人时，同样合适的优先挑这一家的。")
     if required:
         parts.append("【用户指定必须进群的成员 id】" + "、".join(required))
     if previous:
@@ -99,7 +102,9 @@ def parse(text, contacts, options, required):
             item = {"existing": "", "name": given, "provider": provider, "model": model,
                     "effort": effort if effort in found["efforts"] else "", "intro": _line(m.get("intro"), 200),
                     "soul": soul[:4000]}
+        label = _line(m.get("label"), 8)
         item.update(manager=m.get("manager") is True, role=_line(m.get("role"), 12),
+                    label=label if re.fullmatch(r"[\u4e00-\u9fff]{2}", label) else "",
                     duty=_line(m.get("duty"), 300), why=_line(m.get("why"), 120))
         names[given.lower()] = names[item["name"].lower()] = item["name"]
         members.append(item)
@@ -125,6 +130,14 @@ def parse(text, contacts, options, required):
 def approves(text):
     """只认很短、很明确的同意；其他话都当作修改意见，避免误开工。"""
     return bool(re.fullmatch(r"\s*(同意(开工)?|确认(开工)?|开工(吧)?|开始(吧|干)?|可以开工|ok)[。！!.~\s]*", text, re.I))
+
+
+def wants_team(text):
+    """聊天里要求分工组队的话。只认短句和明确的说法；认错了也只是多出一张可以取消的方案卡。"""
+    if len(text) > 200 or re.search(r"(不要|不用|不需要|别|怎么|如何|为什么|能不能)", text):
+        return False
+    return bool(re.search(r"(创建|新建|组建|招|拉)[^。！？\n]{0,8}?(agent|角色|团队|队友|队伍)", text, re.I)
+                or re.search(r"^\s*(请|帮我|麻烦)?(你)?(自动|先)?(组个?队|组队|分(个|一下)?工|分配(一下)?(任务|工作))", text))
 
 
 def protocol(me, manager_id, manager_name, duty, tasks, names):

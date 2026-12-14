@@ -21,6 +21,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
+<key>NSMicrophoneUsageDescription</key><string>用来录语音消息和语音转文字。</string>
 <key>AgentChatHome</key><string>${PWD:h}</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>

@@ -16,12 +16,25 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 #rail button{background:none;color:#8f8f8f;padding:8px}
 #rail button:hover{color:#ccc}
 #rail button.on{color:var(--accent)}
-#rail .bottom{margin-top:auto}
+#rail button{position:relative}
+#dm-badge{position:absolute;top:2px;right:0;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--red);color:#fff;font:11px/16px sans-serif;text-align:center}
+
 #list{width:260px;flex:none;background:var(--list);display:flex;flex-direction:column;border-right:1px solid var(--line)}
 .list-head{display:flex;gap:8px;padding:16px 10px 10px}
 .list-head input{flex:1;min-width:0;background:var(--search);border:0;padding:3px 9px;font-size:12.5px}
 .list-head button{padding:2px 9px}
 #items{overflow:auto;flex:1}
+/* 用量组件竖排在最左侧栏底部 */
+#usage{display:flex;flex-direction:column;align-items:center;gap:9px;margin-top:auto;width:100%;flex:none}
+.meter{display:flex;flex-direction:column;align-items:center;width:100%;cursor:pointer;line-height:1.3;text-align:center}
+.meter small{font-size:10px;color:#b4b4b4;white-space:nowrap;font-variant-numeric:tabular-nums}
+.gauge{position:relative;width:38px;height:38px;margin-bottom:1px}
+.gauge b{position:absolute;inset:0;display:grid;place-items:center;font-size:12px}
+.gauge.claude b{color:#e8906f}.gauge.codex b{color:#e8e8e8}.gauge.deepseek b{color:#7d95ff}
+.ring{width:38px;height:38px;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-linecap:round}
+.ring .track{stroke:#4a4a4a}
+.ring .left.ok{stroke:#34c759}.ring .left.mid{stroke:#ffb800}.ring .left.low{stroke:#ff3b30}
 .item{display:flex;gap:10px;padding:11px 12px;cursor:default;user-select:none}
 .item:hover{background:var(--hover)}
 .item.pinned{background:var(--pin)}
@@ -61,6 +74,13 @@ header small{display:block;white-space:nowrap;overflow:hidden;text-overflow:elli
 .msg.error .bubble{outline:1px solid var(--red)}
 .bubble pre{background:rgba(127,127,127,.14);border-radius:4px;padding:8px;overflow:auto;white-space:pre;margin:4px 0;font-size:12.5px}
 .bubble code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+.bubble strong{font-weight:600}
+.bubble .heading{font-weight:600;font-size:15px;margin-top:8px}
+.bubble .table{overflow-x:auto;margin:4px 0;white-space:normal}
+.bubble table{border-collapse:collapse;font-size:12.5px;line-height:1.5}
+.bubble th,.bubble td{border:1px solid var(--line);padding:4px 9px;text-align:left;vertical-align:top}
+.bubble th{background:rgba(127,127,127,.12);font-weight:600;white-space:nowrap}
+.msg.me .bubble th,.msg.me .bubble td{border-color:rgba(0,0,0,.18)}
 .typing{color:var(--muted)}
 .photo{max-width:240px;max-height:240px;border-radius:5px;cursor:zoom-in;display:block}
 .filecard{width:260px;background:var(--card);border-radius:6px;padding:10px 12px 6px;text-align:left}
@@ -71,7 +91,21 @@ header small{display:block;white-space:nowrap;overflow:hidden;text-overflow:elli
 .filecard .foot{border-top:1px solid var(--line);margin-top:8px;padding-top:3px;font-size:11px;color:var(--muted)}
 details{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 footer{position:relative;border-top:1px solid var(--line);padding:6px 16px 10px}
-#tools{display:flex;gap:4px}
+#tools{display:flex;gap:4px;align-items:center}
+#teambar{display:flex;gap:6px;margin-left:auto}
+#tools button.pill{background:var(--card);border:1px solid var(--line);border-radius:12px;font-size:12.5px;padding:2px 12px;color:var(--ink);line-height:1.6}
+#tools button.pill.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+#tools button.pill:disabled{color:var(--muted);cursor:default}
+#recbar{display:flex;gap:8px;align-items:center;justify-content:flex-end;padding:6px 0 2px;font-size:13px}
+#recbar #rec-state{margin-right:auto;color:var(--red);font-variant-numeric:tabular-nums}
+#recbar select{padding:2px 6px;font-size:12.5px}
+#recbar button:disabled{opacity:.5;cursor:default}
+button.voice{display:flex;gap:8px;align-items:center;background:var(--card);border-radius:5px;padding:7px 12px;font-variant-numeric:tabular-nums}
+.msg.me button.voice{flex-direction:row-reverse;background:var(--mine);color:var(--mine-ink)}
+button.voice.on{outline:2px solid var(--accent)}
+.bubble.transcript{font-size:12.5px;color:var(--muted);background:var(--card)}
+.msg.me .bubble.transcript{background:var(--card);color:var(--muted)}
+.msg.me .bubble.transcript::before,.bubble.transcript::before{display:none}
 #tools button{background:none;color:var(--muted);padding:3px 6px;min-width:32px;font-size:19px;line-height:1.2}
 #tools button:hover{color:var(--ink)}
 footer textarea{width:100%;resize:none;border:0;background:transparent;padding:6px 4px}
@@ -96,10 +130,33 @@ footer textarea{width:100%;resize:none;border:0;background:transparent;padding:6
 #drawer .member>div:last-child{flex:1;min-width:0;line-height:1.4}
 #drawer .member small{display:block;overflow-wrap:anywhere}
 #drawer .member input{width:100%;margin-top:4px;padding:2px 7px;font-size:12px}
-#roster{display:flex;gap:8px;overflow-x:auto;flex:none;padding:7px 20px;border-bottom:1px solid var(--line)}
-.who-chip{display:flex;gap:8px;align-items:center;flex:none;background:var(--card);border-radius:6px;padding:4px 10px 4px 5px;cursor:pointer;line-height:1.35}
+#roster{display:flex;flex-direction:column;gap:7px;flex:none;padding:7px 20px;border-bottom:1px solid var(--line)}
+/* 每张成员卡等宽，状态文字变化时不会把卡撑长；放不下就换行，不出横向滚动条 */
+.row-agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(188px,1fr));gap:8px;max-height:132px;overflow-y:auto}
+.row-spaces{display:flex;gap:8px;align-items:center;overflow-x:auto}
+.row-spaces>small{flex:none}
+.space-chip .tag{margin-left:0}
+.space-chip{display:flex;gap:5px;align-items:center;flex:none;background:var(--card);border-radius:12px;padding:1px 10px;font-size:12.5px;cursor:pointer}
+.space-chip svg{width:14px;height:14px;color:#f7b500;fill:rgba(247,181,0,.25)}
+.who-chip{display:flex;gap:8px;align-items:center;min-width:0;background:var(--card);border-radius:6px;padding:4px 10px 4px 5px;cursor:pointer;line-height:1.35}
 .who-chip .avatar{width:30px;height:30px;font-size:12px}
 .who-chip small{display:block}
+.who-chip>div:last-child{min-width:0;flex:1}
+.who-chip .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who-chip.running{box-shadow:inset 0 0 0 1px var(--accent)}
+.status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:var(--sel)}
+.status b{font-weight:500;font-variant-numeric:tabular-nums}
+.status.run{color:var(--accent)}
+.status.run i{background:var(--accent);animation:pulse 1.2s ease-in-out infinite}
+.status.wait i{background:#f0a020}
+.status.bad{color:var(--red)}
+.status.bad i{background:var(--red)}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.status.run i{animation:none}}
+.quiet{position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.item .tag{margin-left:5px}
+#composer.dm #t-image,#composer.dm #t-space,#composer.dm #t-at,#composer.dm #pending{display:none}
 .tag{display:inline-block;margin-left:6px;padding:0 5px;border-radius:3px;background:rgba(7,193,96,.14);color:var(--accent);font-size:11px;line-height:17px;white-space:nowrap}
 .who{display:flex;align-items:center;line-height:1.3}
 .who .tag{margin-right:0}
@@ -145,6 +202,7 @@ input.switch:checked::after{left:20px}
 .card{background:var(--card);border-radius:8px;padding:14px 16px;margin:0 auto 12px;max-width:640px}
 .card .row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
 .card input{flex:1;min-width:220px}
+.card select{display:block;width:100%;margin:8px 0 6px}
 .profile{display:flex;gap:16px;align-items:center;padding-bottom:14px;border-bottom:1px solid var(--line)}
 .profile h2{font-size:19px;font-weight:500}
 .soul{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}

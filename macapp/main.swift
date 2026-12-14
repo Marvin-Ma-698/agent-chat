@@ -112,6 +112,12 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
     }
 
+    // 录语音：只有本机这个页面可以用麦克风
+    func webView(_ w: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(origin.host == "127.0.0.1" && type == .microphone ? .grant : .deny)
+    }
+
     // 只在窗口里打开本机页面，外部链接交给浏览器
     func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, let host = url.host, host != "127.0.0.1" else { return decisionHandler(.allow) }
