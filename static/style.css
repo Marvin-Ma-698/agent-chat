@@ -131,6 +131,17 @@ input.switch:checked::after{left:20px}
 .empty{color:var(--muted);text-align:center;margin-top:18vh}
 .brand{width:120px;height:120px;margin-bottom:10px;opacity:.95}
 .digest{white-space:pre-wrap;text-align:left;background:var(--card);border-radius:6px;padding:10px 12px;margin-top:6px;max-height:300px;overflow:auto}
+.plan{text-align:left;background:var(--card);color:var(--ink);border-radius:8px;padding:14px 16px;margin:8px auto 0;max-width:620px;font-size:13px}
+.plan small{display:block}
+.plan h4{margin:14px 0 4px;font-size:13px}
+.plan .person{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.plan .person>div:last-child{min-width:0;overflow-wrap:anywhere}
+.plan .avatar{width:32px;height:32px;font-size:13px}
+.plan ol{padding-left:20px}
+.plan li{margin-bottom:6px}
+.plan .notes{margin:10px 0;padding:8px 10px;border-radius:5px;background:var(--hover)}
+.plan .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+.tag.plain{background:var(--hover);color:var(--muted)}
 .card{background:var(--card);border-radius:8px;padding:14px 16px;margin:0 auto 12px;max-width:640px}
 .card .row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
 .card input{flex:1;min-width:220px}

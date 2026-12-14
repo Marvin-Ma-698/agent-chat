@@ -79,6 +79,7 @@ function avatar(who, cls = "") {
 // 微信那样的九宫格群头像
 function groupAvatar(g) {
   const list = g.members.filter(agent).slice(0, 9);
+  if (!list.length) return el("div", { className: "grid n1" }, avatar({ name: "组", avatar: "组" }));
   return el("div", { className: `grid ${list.length === 1 ? "n1" : list.length > 4 ? "n9" : ""}` }, ...list.map(id => avatar(id)));
 }
 function shortTime(t) {
@@ -176,7 +177,33 @@ function workspaceCard(r) {
     el("div", { className: "foot" }, "工作区"));
 }
 
+// 自动组队的方案卡片
+function planCard(m) {
+  const p = m.plan, g = current();
+  const effort = v => v ? " · 思考 " + (EFFORTS.find(e => e[0] === v)?.[1] || v) : "";
+  const sends = [...new Set(p.members.map(x => PROVIDERS[x.provider]))].join("、");
+  const people = p.members.map(x => el("div", { className: "person" }, avatar({ name: x.name, provider: x.provider, avatar: "" }),
+    el("div", {},
+      el("div", {}, x.name, tag(x.manager ? "管理者" : ""), tag(x.role), el("span", { className: "tag plain" }, x.existing ? "已有成员" : "新建")),
+      el("small", {}, `${PROVIDERS[x.provider]} · ${pretty(x.model || S.defaults[x.provider])}${effort(x.effort)}`),
+      x.intro ? el("div", {}, x.intro) : null,
+      el("div", {}, "本群职责：" + x.duty),
+      x.why ? el("small", {}, "理由：" + x.why) : null,
+      el("details", {}, el("summary", {}, x.existing ? "查看现有 Soul（不会改动）" : "查看 Soul"), el("div", { className: "digest" }, x.soul || "没有写")))));
+  const tasks = el("ol", {}, ...p.tasks.map(t => el("li", {}, el("div", {}, `${t.title} → ${t.owner}`), el("small", {}, `交付：${t.deliverable}　完成标准：${t.done}`))));
+  const open = !m.plan_old && g?.plan === "ready";
+  return el("div", { className: "plan" },
+    el("div", {}, p.summary), el("h4", {}, "团队"), ...people, el("h4", {}, "任务"), tasks,
+    p.notes ? el("div", { className: "notes" }, "需要你留意：" + p.notes) : null,
+    el("small", {}, `开工后，任务内容和成员读到的文件会发给：${sends}`),
+    open ? el("div", { className: "row" },
+      btn("取消", () => act("plan_cancel", { id: g.id }).then(() => poll(true))),
+      btn("同意开工", e => { e.target.disabled = true; act("plan_approve", { id: g.id }).finally(() => poll(true)); }, "primary"))
+      : el("small", {}, m.plan_old ? "这一版已经处理过了。" : ""));
+}
+
 function bubble(m, live) {
+  if (m.from === "system" && m.plan) return el("div", { className: "system" }, m.text, planCard(m));
   if (m.from === "system") return el("div", { className: "system" }, m.text,
     m.summary ? el("details", {}, el("summary", {}, "查看摘要"), el("div", { className: "digest" }, m.summary)) : null);
   const mine = m.from === "me";
@@ -223,23 +250,24 @@ function renderChat() {
     if (m.ts - last > 300) out.push(el("div", { className: "time" }, shortTime(m.ts) === "昨天" ? "昨天" : new Date(m.ts * 1000).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })));
     last = m.ts;
     const a = agent(m.from);
-    const sig = JSON.stringify([m, a, g.roles?.[m.from], S.defaults]);
+    const sig = JSON.stringify([m, a, g.roles?.[m.from], S.defaults, m.plan ? g.plan : ""]);
     let hit = S.nodes.get(m.id);
     if (!hit || hit.sig !== sig) {
       const node = bubble(m, true);
-      if (hit?.node.querySelector("details[open]")) node.querySelector("details")?.setAttribute("open", "");
+      const was = hit ? [...hit.node.querySelectorAll("details")] : [];
+      node.querySelectorAll("details").forEach((d, i) => { if (was[i]?.open) d.open = true; });
       S.nodes.set(m.id, hit = { sig, node });
     }
     out.push(hit.node);
   });
   $("#roster").replaceChildren(...g.members.map(agent).filter(Boolean).map(a => el("div", { className: "who-chip", title: `${PROVIDERS[a.provider]} · ${a.intro || "还没写简介"}`, onclick: () => openDrawer(g.id) },
     avatar(a), el("div", {}, el("div", {}, a.name, tag(roleOf(g, a))), el("small", {}, modelOf(a))))));
-  $("#roster").hidden = false;
+  $("#roster").hidden = !g.members.length;
   view.replaceChildren(...out);
   view.dataset.gid = g.id;
   stick();
   const first = agent(g.members[0]);
-  $("#input").placeholder = first ? `不 @ 任何人时，由 ${first.name} 回复` : "群里还没有成员";
+  $("#input").placeholder = g.plan ? "回复“同意”开工，或直接说要改哪里" : first ? `不 @ 任何人时，由 ${first.name} 回复` : "群里还没有成员";
   renderPending();
 }
 
@@ -383,12 +411,15 @@ function memberPicker(selected) {
     rows.append(el("label", {}, box, avatar(a), el("span", {}, a.name), tag(a.role), el("small", {}, `${PROVIDERS[a.provider]} · ${modelOf(a)}`)));
   };
   S.agents.forEach(a => addRow(a, selected.includes(a.id)));
+  let touched = false;
+  rows.onchange = () => { touched = true; };
+  const preset = on => { if (!touched) boxes.forEach(b => { b.checked = on && selected.includes(b.value); }); };
 
   const hint = el("small", {}, "没有想要的成员？", btn("去通讯录新建", () => { $("#dialog").close(); switchTab("contacts"); }, "link"));
   const node = el("div", {}, rows, hint);
   // 原有顺序在前（第一个是默认回复者），新加的排在后面
   const value = () => { const on = boxes.filter(b => b.checked).map(b => b.value); return [...selected.filter(x => on.includes(x)), ...on.filter(x => !selected.includes(x))]; };
-  return { node, value };
+  return { node, value, preset };
 }
 function memberDialog(g) {
   const picker = memberPicker(g.members);
@@ -402,8 +433,15 @@ function newGroupDialog(dir) {
   const dirs = el("datalist", { id: "dirs" }, ...[...spaceMap().keys()].map(c => el("option", { value: c })));
   const picker = memberPicker(S.agents.filter(a => ["claude", "codex"].includes(a.id)).map(a => a.id));
   const mode = el("select", {}, el("option", { value: "read" }, "只读：只讨论和看文件（推荐）"), el("option", { value: "edit" }, "可改文件：成员可直接修改这个文件夹"));
-  dialog("发起群聊", [el("label", {}, "成员"), picker.node, el("label", {}, "群名"), name, el("label", {}, "工作区文件夹"), path, dirs, el("label", {}, "权限"), mode], async () => {
-    const r = await act("create", { name: name.value, dir: path.value, mode: mode.value, members: picker.value() });
+  const task = el("textarea", { rows: 4, placeholder: "写下要做什么，AI 会拆分任务、排好团队，方案发在群里等你同意。不填就自己拉人。" });
+  const members = el("label", {}, "成员");
+  task.oninput = () => {
+    const auto = !!task.value.trim();
+    members.textContent = auto ? "成员（不用选；勾上的人一定会进团队）" : "成员";
+    picker.preset(!auto);
+  };
+  dialog("发起群聊", [el("label", {}, "任务（自动组队，可选）"), task, members, picker.node, el("label", {}, "群名"), name, el("label", {}, "工作区文件夹"), path, dirs, el("label", {}, "权限"), mode], async () => {
+    const r = await act("create", { name: name.value, dir: path.value, mode: mode.value, members: picker.value(), task: task.value });
     await switchTab("chats");
     openGroup(r.id);
   });
@@ -434,7 +472,7 @@ async function agentDialog(a, preset = "claude") {
   const hints = {
     claude: "填 Anthropic API Key（sk-ant-…）即可；用中转或网关时再填接口地址。留空 = 用本机 Claude Code 的登录。",
     codex: "填 OpenAI 兼容的 API Key；接口地址留空 = https://api.openai.com/v1。留空 = 用本机 Codex 的配置。",
-    deepseek: "填 DeepSeek API Key，接口地址留空即可。留空 = 用“设置”页里的通用 key。",
+    deepseek: "填 DeepSeek API Key，接口地址留空即可。留空 = 用通用 key；没填通用 key 就沿用另一个 DeepSeek 成员的。",
   };
   const hint = el("small", {}, hints[provider.value]);
   provider.addEventListener("change", () => { hint.textContent = hints[provider.value]; });
@@ -539,7 +577,7 @@ async function renderSettings() {
   $("#view").replaceChildren(
     ...Object.entries(status).map(([id, a]) => el("div", { className: "card" },
       el("div", {}, `${a.ready ? "✅" : "⚠️"} ${PROVIDERS[id]}`), el("small", {}, a.note),
-      id === "deepseek" ? el("div", {}, el("small", {}, "这是通用 key：成员没填自己的 Key 时用它。")) : null,
+      id === "deepseek" ? el("div", {}, el("small", {}, "这是通用 key：成员没填自己的 Key 时用它。任意一个 DeepSeek 成员填过 Key 的话，这里可以不填。")) : null,
       a.provider ? el("div", {}, el("small", {}, `Codex 目前经由 ${a.provider}，发给它的内容会经过这个服务。`)) : null,
       id === "deepseek" ? el("div", { className: "row" }, key,
         btn("保存", () => act("settings", { deepseek_key: key.value }).then(renderSettings), "primary"),
