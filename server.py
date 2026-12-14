@@ -49,6 +49,10 @@ def load():
         g["queue"] = []
         g.setdefault("pinned", False)
         g.pop("plan_now", None)
+        if "links" not in g:
+            paths = sorted({r["path"] for m in g["messages"] for r in m.get("refs", []) if os.path.isdir(r["path"])})
+            g["links"] = [{"path": p, "name": os.path.basename(p), "edit": False} for p in paths
+                          if p != g["dir"] and not g["dir"].startswith(p + "/")]
         if (g.get("plan") or {}).get("status") == "planning":
             g["plan"]["status"] = "failed"
             g["messages"].append({"id": state["next"] + 1, "from": "system", "name": "", "ts": time.time(), "status": "done",
@@ -289,8 +293,11 @@ def clean_env():
     return {k: v for k, v in os.environ.items() if not k.startswith(drop)}
 
 
-def all_refs(g):
-    return sorted({r["path"] for m in g["messages"] for r in m.get("refs", []) if os.path.isdir(r["path"])})
+def links_of(g):
+    """本群对接的其他工作区。只有群是“可改文件”且这一项也设为可改时才能改。"""
+    edit = g["mode"] == "edit"
+    return [dict(x, edit=edit and bool(x.get("edit"))) for x in g.get("links", [])
+            if x["path"] != g["dir"] and os.path.isdir(x["path"])]
 
 
 def command_for(a, g, system, images):
@@ -309,6 +316,9 @@ def command_for(a, g, system, images):
             opts += ["-m", model]
         if effort:
             opts += ["-c", f'model_reasoning_effort="{effort}"']
+        writable = [x["path"] for x in links_of(g) if x["edit"]]
+        if writable:
+            opts += ["-c", "sandbox_workspace_write.writable_roots=" + json.dumps(writable, ensure_ascii=False)]
         opts += ["--image=" + p for p in images]
         if a.get("_once"):
             opts.append("--ephemeral")
@@ -335,14 +345,14 @@ def command_for(a, g, system, images):
         raise ValueError("没找到 claude 命令")
     uploads = os.path.join(UPLOADS, str(g["id"]))
     os.makedirs(uploads, mode=0o700, exist_ok=True)
-    refs = all_refs(g)
-    # 密钥和访问口令禁止读取；图片目录和引用的工作区禁止改动
+    links = links_of(g)
+    # 密钥和访问口令禁止读取；图片目录和只读对接的工作区禁止改动
     deny = [f"Read(/{KEY_FILE})", f"Read(/{TOKEN_FILE})", f"Read(/{KEYS}/**)"]
-    deny += [f"Edit(/{d}/**)" for d in [uploads] + refs]
+    deny += [f"Edit(/{d}/**)" for d in [uploads] + [x["path"] for x in links if not x["edit"]]]
     cmd = [exe, "-p", "--output-format", "stream-json", "--verbose",
            "--tools", "Read,Grep,Glob,Edit,Write" if edit else "Read,Grep,Glob",
            "--permission-mode", "acceptEdits" if edit else "default"]
-    for d in [uploads] + refs:
+    for d in [uploads] + [x["path"] for x in links]:
         cmd += ["--add-dir", d]
     cmd += ["--settings", json.dumps({"permissions": {"deny": deny}}),
             "--strict-mcp-config", "--append-system-prompt", system]
@@ -448,7 +458,8 @@ def build_prompt(a, g):
     if fresh:       # 新会话（第一次发言，或整理过上下文）：给摘要之后的全部近期消息，包括自己说过的
         seen = g.get("compacted_upto", 0)
     new = [m for m in g["messages"]
-           if m["id"] > seen and m["from"] != "system" and (fresh or m["from"] != aid) and m["status"] == "done"
+           if m["id"] > seen and m["from"] != "system" and m["status"] == "done"
+           and (fresh or m["from"] != aid or m["id"] > sess.get("own_after", float("inf")))
            and (m["text"] or m["files"] or m["refs"])]
     parts, images = [], []
     if fresh:
@@ -492,6 +503,10 @@ def system_prompt(a, g):
     if boss:
         names = {x["id"]: x["name"] for x in filter(None, map(find_agent, g["members"]))}
         text += team.protocol(a["id"], boss["id"], boss["name"], g.get("duties", {}).get(a["id"], ""), g.get("tasks", []), names)
+    links = links_of(g)
+    if links:
+        text += ("\n本群长期对接了这些工作区，随时可以直接读，不用等用户再发：\n"
+                 + "\n".join(f"- {x['name']}：{x['path']}（{'可改' if x['edit'] else '只读，不要改动'}）" for x in links))
     if soul:
         text += ("\n\n以下是你的 Soul 文件（性格、做事方式、专长），在不违反上面规则和权限限制的前提下遵守：\n" + soul)
     return text
@@ -732,6 +747,9 @@ def kill(proc):
 
 def send(g, text, files=(), refs=()):
     with LOCK:
+        have = {x["path"] for x in g.setdefault("links", [])} | {g["dir"]}
+        g["links"] += [dict(r, edit=False) for r in refs
+                       if r["path"] not in have and not (g["mode"] == "edit" and g["dir"].startswith(r["path"] + "/"))]
         plan = g.get("plan")
         if plan:
             add_message(g, "me", text, files=files, refs=refs)
@@ -822,7 +840,8 @@ def make_plan(g):
             files = sorted(n for n in os.listdir(g["dir"]) if not n.startswith("."))[:40]
         except OSError:
             files = []
-        prompt = team.request(plan["task"], plan["feedback"], plan.get("data"), g["dir"], files, g["mode"],
+        where = g["dir"] + "".join(f"；另对接 {x['path']}" for x in links_of(g))
+        prompt = team.request(plan["task"], plan["feedback"], plan.get("data"), where, files, g["mode"],
                               contacts, options, required)
     data, error = None, ""
     try:
@@ -993,13 +1012,53 @@ def check_ref(path, mode):
     return {"path": path, "name": os.path.basename(path)}
 
 
+def covering(main, mode, links):
+    """只读的对接文件夹如果包住了某个可改的文件夹，两边权限会打架，返回这样的项。"""
+    if mode != "edit":
+        return []
+    writable = [main] + [x["path"] for x in links if x.get("edit")]
+    return [x for x in links if not x.get("edit") and any(w.startswith(x["path"] + "/") for w in writable)]
+
+
+def set_links(g, items):
+    links = []
+    for item in items[:10]:
+        edit = bool(item.get("edit"))
+        ref = check_ref(str(item.get("path", "")), "read" if edit else g["mode"])
+        if ref["path"] != g["dir"] and ref["path"] not in [x["path"] for x in links]:
+            links.append(dict(ref, edit=edit))
+    bad = covering(g["dir"], g["mode"], links)
+    if bad:
+        raise ValueError(f"只读的「{bad[0]['name']}」里面套着一个可改的文件夹，权限会冲突。请把它也设为“可改”，或者不对接它。")
+    g["links"] = links
+
+
+def switch_dir(g, path):
+    """换工作区。代理的会话是跟着文件夹走的，所以按文件夹分开存，切回来还能接着原来的记忆。调用时要持有 LOCK。"""
+    old, stash = g["dir"], g.setdefault("stash", {})
+    last = g["messages"][-1]["id"] if g["messages"] else 0
+    stash[old] = {"sessions": g["sessions"], "seen": g["seen"], "left_at": last}
+    back = stash.pop(path, None) or {"sessions": {}, "seen": {}, "left_at": 0}
+    for sess in back["sessions"].values():
+        sess["own_after"] = back["left_at"]
+    g["dir"], g["sessions"], g["seen"], g["context"] = path, back["sessions"], back["seen"], {}
+    links = g.setdefault("links", [])
+    if any(x["path"] == path for x in links):      # 和对接的工作区互换位置，原来的那个继续能读
+        links[:] = [x for x in links if x["path"] != path] + [{"path": old, "name": os.path.basename(old), "edit": False}]
+    dropped = covering(path, g["mode"], links)
+    links[:] = [x for x in links if x not in dropped]
+    note = f"不再对接 {'、'.join(x['name'] for x in dropped)}（只读却包住了新工作区）。" if dropped else ""
+    g["updated"] = time.time()
+    add_message(g, "system", f"工作区已切换到 {path}（原来是 {old}）。聊天记录保留。{note}")
+
+
 def make_group(name, path, members, mode, task=""):
     members = [a for a in members if find_agent(a)]
     if not members and not task:
         raise ValueError("至少拉一个成员")
     mode = "edit" if mode == "edit" else "read"
     path = check_dir(path, mode)
-    g = {"id": new_id(), "name": name.strip() or os.path.basename(path), "dir": path, "members": members,
+    g = {"id": new_id(), "name": name.strip() or os.path.basename(path), "dir": path, "members": members, "links": [],
          "mode": mode, "pinned": False, "messages": [], "sessions": {}, "seen": {}, "queue": [],
          "auto_left": AUTO_HOPS, "updated": time.time()}
     STATE["groups"].append(g)
@@ -1196,6 +1255,20 @@ def action(name, a):
             g["compact_now"] = True
             start_worker(g)
             save()
+    elif name == "links":
+        with LOCK:
+            set_links(g, a.get("links", []))
+            save()
+    elif name == "switch_dir":
+        with LOCK:
+            if g["id"] in WORKERS:
+                raise ValueError("群里正在回复，等它结束或点“停止”再切换")
+            if not str(a.get("dir", "")).strip():
+                raise ValueError("请选一个文件夹")
+            path = check_dir(a["dir"], g["mode"])
+            if path != g["dir"]:
+                switch_dir(g, path)
+                save()
     elif name == "plan_approve":
         with LOCK:
             if g["id"] in WORKERS:
@@ -1236,8 +1309,12 @@ def action(name, a):
             mode = "edit" if a.get("mode", g["mode"]) == "edit" else "read"
             check_dir(g["dir"], mode)
             if mode == "edit":
-                for path in all_refs(g):
-                    check_ref(path, mode)
+                for x in g.get("links", []):
+                    if not x.get("edit"):
+                        check_ref(x["path"], mode)
+                bad = covering(g["dir"], mode, g.get("links", []))
+                if bad:
+                    raise ValueError(f"只读对接的「{bad[0]['name']}」包住了可改的文件夹，先在“工作区”里调整它。")
             if not members and not g.get("plan"):
                 raise ValueError("至少留一个成员")
             g["members"], g["mode"] = members, mode
@@ -1334,6 +1411,8 @@ class Handler(BaseHTTPRequestHandler):
                         groups.append({k: g[k] for k in ("id", "name", "dir", "members", "mode", "pinned", "updated")} | {
                             "roles": g.get("roles", {}), "compact": g.get("compact", "normal"),
                             "plan": (g.get("plan") or {}).get("status", ""), "manager": g.get("manager", ""),
+                            "links": g.get("links", []),
+                            "recent": [p for p in g.get("stash", {}) if p != g["dir"]],
                             "busy": g["id"] in WORKERS,
                             "last": preview(last),
                             "count": len(g["messages"])})

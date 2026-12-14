@@ -261,7 +261,9 @@ function renderChat() {
     out.push(hit.node);
   });
   $("#roster").replaceChildren(...g.members.map(agent).filter(Boolean).map(a => el("div", { className: "who-chip", title: `${PROVIDERS[a.provider]} · ${a.intro || "还没写简介"}`, onclick: () => openDrawer(g.id) },
-    avatar(a), el("div", {}, el("div", {}, a.name, tag(roleOf(g, a))), el("small", {}, modelOf(a))))));
+    avatar(a), el("div", {}, el("div", {}, a.name, tag(roleOf(g, a))), el("small", {}, modelOf(a))))),
+    ...g.links.map(x => el("div", { className: "who-chip", title: x.path, onclick: spaceDialog },
+      el("div", { className: "avatar folder" }, icon(FOLDER)), el("div", {}, el("div", {}, x.name), el("small", {}, x.edit && g.mode === "edit" ? "对接 · 可改" : "对接 · 只读")))));
   $("#roster").hidden = !g.members.length;
   view.replaceChildren(...out);
   view.dataset.gid = g.id;
@@ -273,17 +275,16 @@ function renderChat() {
 
 // ---------- 输入区：图片、工作区附件、@ ----------
 
-const pending = () => S.pending[S.gid] || (S.pending[S.gid] = { files: [], refs: [] });
+const pending = () => S.pending[S.gid] || (S.pending[S.gid] = { files: [] });
 function updateSend() {
   const p = pending();
-  $("#send").classList.toggle("ready", !!($("#input").value.trim() || p.files.length || p.refs.length));
+  $("#send").classList.toggle("ready", !!($("#input").value.trim() || p.files.length));
 }
 function renderPending() {
   const p = pending();
   const chip = (list, i, ...kids) => el("div", { className: "chip" }, ...kids, btn("✕", () => { list.splice(i, 1); renderPending(); }));
   $("#pending").replaceChildren(
-    ...p.files.map((f, i) => chip(p.files, i, el("img", { src: "/api/file?id=" + encodeURIComponent(f.id), alt: f.name }))),
-    ...p.refs.map((r, i) => chip(p.refs, i, "📁 " + base(r))));
+    ...p.files.map((f, i) => chip(p.files, i, el("img", { src: "/api/file?id=" + encodeURIComponent(f.id), alt: f.name }))));
   updateSend();
 }
 
@@ -294,24 +295,49 @@ async function addImages(files) {
     if (file.size > 10e6) { alert("图片不能超过 10 MB"); continue; }
     const url = await new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(file); });
     const saved = await act("upload", { id: gid, name: file.name, data: url.slice(url.indexOf(",") + 1) });
-    (S.pending[gid] || (S.pending[gid] = { files: [], refs: [] })).files.push(saved);
+    (S.pending[gid] || (S.pending[gid] = { files: [] })).files.push(saved);
     if (gid === S.gid) renderPending();
   }
 }
 
 async function spaceDialog() {
   S.sessions = await act("sessions");
-  const g = current(), chosen = new Set(pending().refs);
+  const g = current(), canEdit = g.mode === "edit";
+  const linked = new Map(g.links.map(x => [x.path, !!x.edit]));   // 路径 → 是否可改
   const custom = el("input", { placeholder: "或者直接填一个文件夹路径" });
-  const list = el("div", { className: "picker" }, ...[...spaceMap().keys()].filter(c => c !== g.dir).map(c => {
-    const box = el("input", { type: "checkbox", checked: chosen.has(c), onchange: () => box.checked ? chosen.add(c) : chosen.delete(c) });
-    return el("label", {}, box, el("span", {}, base(c)), el("small", {}, c));
+  const chosen = () => {
+    if (custom.value.trim() && !linked.has(custom.value.trim())) linked.set(custom.value.trim(), false);
+    return [...linked].map(([path, edit]) => ({ path, edit }));
+  };
+  const save = () => act("links", { id: g.id, links: chosen() });
+  const switchTo = async dir => {
+    if (!dir.trim()) return;
+    const risk = canEdit ? "\n这个群是“可改文件”，成员将可以直接修改那个文件夹里的文件。" : "";
+    if (!confirm(`把本群的主工作区换成「${base(dir.trim())}」？聊天记录保留。${risk}`)) return;
+    custom.value = "";
+    await save();
+    await act("switch_dir", { id: g.id, dir: dir.trim() });
+    $("#dialog").close();
+    closeDrawer();
+    poll(true);
+  };
+  // 主工作区排第一，接着是已对接的、本群用过的，最后是本机其他工作区
+  const paths = [...new Set([g.dir, ...linked.keys(), ...g.recent, ...spaceMap().keys()])];
+  const list = el("div", { className: "picker" }, ...paths.map(c => {
+    const here = c === g.dir;
+    const write = el("input", { type: "checkbox", checked: !!linked.get(c), onchange: () => linked.set(c, write.checked) });
+    const writeBox = el("label", { className: "writable", hidden: here || !canEdit || !linked.has(c), title: "允许成员修改这个文件夹" }, write, "可改");
+    const box = el("input", { type: "checkbox", checked: here || linked.has(c), disabled: here, onchange: () => {
+      if (box.checked) linked.set(c, write.checked); else linked.delete(c);
+      writeBox.hidden = !canEdit || !box.checked;
+    } });
+    return el("div", { className: "space", title: c },
+      el("label", {}, box, el("span", {}, base(c)), tag(here ? "主工作区" : g.links.some(x => x.path === c) ? "已对接" : ""), el("small", {}, c)),
+      writeBox, here ? null : btn("设为主区", () => switchTo(c)));
   }));
-  dialog("引用工作区", [el("small", {}, "像发附件一样发进群里，成员可以读里面的文件，不能改。"), el("label", {}, "选择"), list, custom], async () => {
-    if (custom.value.trim()) chosen.add(custom.value.trim());
-    pending().refs = [...chosen];
-    renderPending();
-  });
+  const typed = el("div", { className: "keyrow" }, custom, btn("设为主区", () => switchTo(custom.value)));
+  dialog("对接工作区", [el("small", {}, `勾上的文件夹会一直对接在本群，所有成员随时能读${canEdit ? "，再勾“可改”才能修改" : ""}。主工作区是成员默认干活的地方。`),
+    el("label", {}, "选择"), list, typed], async () => { await save(); await poll(true); if (!$("#drawer").hidden) openDrawer(g.id); });
 }
 
 function atChoices() {
@@ -341,11 +367,11 @@ function pickAt(i) {
 
 async function sendMessage() {
   const input = $("#input"), gid = S.gid, text = input.value.trim(), p = pending();
-  if (!current() || !(text || p.files.length || p.refs.length)) return;
+  if (!current() || !(text || p.files.length)) return;
   input.value = "";
   delete S.pending[gid];
   renderPending();
-  await act("send", { id: gid, text, files: p.files, refs: p.refs }).catch(() => { S.pending[gid] = p; input.value = text; renderPending(); });
+  await act("send", { id: gid, text, files: p.files }).catch(() => { S.pending[gid] = p; input.value = text; renderPending(); });
   atBottom = true;
   await poll(true);
   $("#view").scrollTop = $("#view").scrollHeight;
@@ -377,7 +403,7 @@ function openDrawer(gid) {
   d.replaceChildren(
     el("div", { className: "members" }, ...members, add),
     el("div", { className: "field" }, "群聊名称", name),
-    el("div", { className: "field" }, "工作区", el("small", {}, g.dir)),
+    el("div", { className: "field" }, "工作区", el("small", {}, g.dir), el("small", {}, g.links.length ? "另对接：" + g.links.map(x => x.name).join("、") : "还没对接其他工作区"), btn("管理工作区", spaceDialog, "wide")),
     el("div", { className: "field" }, "权限", mode),
     el("label", { className: "field toggle" }, "置顶聊天", pin),
     el("div", { className: "field" }, "自动整理上下文", tidy, el("small", {}, "较早的消息压成摘要，省额度；聊天记录不删。"),

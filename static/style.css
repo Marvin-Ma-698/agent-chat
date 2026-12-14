@@ -159,6 +159,16 @@ dialog .two>div{flex:1;min-width:0}
 .picker{max-height:220px;overflow:auto;background:var(--card);border-radius:5px;border:1px solid var(--line)}
 .picker label{display:flex;gap:9px;align-items:center;margin:0;padding:6px 10px;cursor:pointer}
 .picker label:hover{background:var(--hover)}
+.picker .space{display:flex;align-items:center}
+.picker .space label{flex:1;min-width:0}
+.picker .space span{flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%}
+.picker .space .tag{margin-left:0;flex:none;max-width:none}
+.picker .space input{flex:none}
+.picker .space label.writable{flex:none;gap:4px;padding:6px 4px;font-size:12px}
+.picker .space label[hidden]{display:none}
+.avatar.folder{background:var(--hover)}
+.avatar.folder svg{width:20px;height:20px;color:#f7b500;fill:rgba(247,181,0,.25)}
+.picker .space button{flex:none;margin-right:8px;padding:2px 9px;font-size:12px}
 .picker .avatar{width:28px;height:28px;font-size:12px}
 .picker small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
